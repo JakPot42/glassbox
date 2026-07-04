@@ -1,0 +1,47 @@
+# Real manifest against C:\Users\JakPot\Projects\facility_risk_indicator (P66).
+target_project: facility_risk_indicator
+target_path: C:\Users\JakPot\Projects\facility_risk_indicator
+notes: >
+  Built to test RE-1/RE-2/RE-3 against a project whose Finding dataclass
+  really does carry a citation field (models.py:50). This project has no
+  human-confirmation route (it is a deterministic CLI scorer with no
+  Claude-proposed facts to confirm) and no LimitationsReport-shaped class,
+  so CG-* and LM-* are expected "not evaluated."
+criteria:
+  EX-1:
+    not_applicable: true
+    not_applicable_reason: "Claude here only narrates already-computed findings (dashboard.py); there is no structured-extraction call site to check."
+  EX-2:
+    not_applicable: true
+    not_applicable_reason: "Same as EX-1."
+  EX-3:
+    not_applicable: true
+    not_applicable_reason: "Same as EX-1 -- no extraction call site, so no repair loop to check for."
+  CG-1:
+    not_applicable: true
+    not_applicable_reason: "No human-confirmation route -- facility inputs are typed directly, never AI-proposed."
+  CG-2:
+    not_applicable: true
+    not_applicable_reason: "Same as CG-1."
+  CG-3:
+    not_applicable: true
+    not_applicable_reason: "Same as CG-1."
+  RE-1:
+    file: indicators.py
+  RE-2:
+    file: models.py
+    class_name: AssessmentResult
+    list_field_hint: findings
+  RE-3:
+    file: models.py
+    class_name: Finding
+    field_name: citation
+  LM-1:
+    not_applicable: true
+    not_applicable_reason: "No LimitationsReport-equivalent class -- this project reports a risk tier, not a confidence/sources/caveats disclosure."
+  LM-2:
+    not_applicable: true
+    not_applicable_reason: "Same as LM-1."
+  LM-3:
+    not_applicable: true
+    not_applicable_reason: "No overclaiming-scan function -- Claude's narration is constrained by prompt only in this project, not scanned."

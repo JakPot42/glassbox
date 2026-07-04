@@ -1,0 +1,51 @@
+# Real manifest against C:\Users\JakPot\Projects\ghosttrace (P6).
+target_project: ghosttrace
+target_path: C:\Users\JakPot\Projects\ghosttrace
+notes: >
+  GhostTrace's rules-score-Claude-explains split (risk_engine.py) is real
+  and clean, but its findings are plain dicts (f['rule'], f['detail']),
+  not a Finding dataclass with a citation field -- RE-2/RE-3 are expected
+  to score "not evaluated," not FAIL, since there is no dataclass to point
+  the checker at. GhostTrace also has no plain-English-intake confirmation
+  screen (that pattern is cfius_screener's) -- Deep Trace is opt-in but
+  has no distinct Proposed/Confirmed step, so the whole CG category is
+  not evaluated here, not failed.
+criteria:
+  EX-1:
+    file: claude_extractor.py
+    function_name: _call
+    call_name_substring: "_require"
+  EX-2:
+    file: claude_extractor.py
+    function_name: _call
+  EX-3:
+    not_applicable: true
+    not_applicable_reason: >
+      No repair/retry loop in claude_extractor.py -- confirmed as a
+      portfolio-wide gap, not specific to this project.
+  CG-1:
+    not_applicable: true
+    not_applicable_reason: "No plain-English-intake confirmation route in this codebase (that is cfius_screener's pattern)."
+  CG-2:
+    not_applicable: true
+    not_applicable_reason: "Same as CG-1."
+  CG-3:
+    not_applicable: true
+    not_applicable_reason: "Same as CG-1."
+  RE-1:
+    file: risk_engine.py
+  RE-2:
+    not_applicable: true
+    not_applicable_reason: "Findings are plain dicts in this codebase, not a dataclass with a list-typed trail field."
+  RE-3:
+    not_applicable: true
+    not_applicable_reason: "Same as RE-2 -- no Finding dataclass to check for a citation field."
+  LM-1:
+    not_applicable: true
+    not_applicable_reason: "No LimitationsReport-equivalent class in this codebase."
+  LM-2:
+    not_applicable: true
+    not_applicable_reason: "Same as LM-1."
+  LM-3:
+    not_applicable: true
+    not_applicable_reason: "No overclaiming-scan function in this codebase (OFAC hits are labeled 'candidates' in the UI, not scanned in generated text)."

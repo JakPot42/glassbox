@@ -1,0 +1,68 @@
+# Real manifest against C:\Users\JakPot\Projects\cfius_screener (P7) --
+# built June 13, 2026, over a year before Glassbox's spec existed. Run
+# through the conformance checker as-is, with no changes made to that
+# project to make it score better. See docs/REFERENCE_IMPLEMENTATIONS.md
+# for why each result is what it is.
+target_project: cfius_screener
+target_path: C:\Users\JakPot\Projects\cfius_screener
+notes: >
+  CFIUS Screener predates Glassbox by over a year. It is the cleanest real
+  example of RE (jurisdiction_engine.py) and a real, working CG flow
+  (intake -> intake_confirm), but it was never built with Glassbox's exact
+  field vocabulary (Confirmed[T], confirmed_by, was_edited) -- CG-1 is
+  expected to WARN, not FAIL or PASS, and CG-2/CG-3/LM-* are expected to
+  score "not evaluated" (WARN) rather than FAIL, since this project never
+  attempted those disciplines in the first place.
+criteria:
+  EX-1:
+    not_applicable: true
+    not_applicable_reason: >
+      claude_intake.py DOES validate (an inline list comprehension checks
+      every _REQUIRED_KEYS entry against the parsed dict and raises
+      IntakeError if any is missing) but not via a named validator
+      function call -- ghosttrace's _require() helper is a different
+      project's pattern. The conformance checker's EX-1 heuristic only
+      detects call-based validation, so this is a real limitation of the
+      static check, not a real gap in this project's discipline.
+  EX-2:
+    file: claude_intake.py
+    function_name: parse_deal_description
+  EX-3:
+    not_applicable: true
+    not_applicable_reason: >
+      No repair/retry loop in claude_intake.py -- confirmed as a
+      portfolio-wide gap, not specific to this project.
+  CG-1:
+    file: main.py
+    function_name: intake_confirm
+    type_hint_substring: Confirmed
+  CG-2:
+    not_applicable: true
+    not_applicable_reason: >
+      No Confirmed-style type exists in this codebase; human confirmation
+      is enforced by the /intake -> /intake/confirm route split, not by a
+      named confirmed_by field.
+  CG-3:
+    not_applicable: true
+    not_applicable_reason: >
+      Same as CG-2 -- edits are possible (the confirm screen is an
+      editable form) but not recorded as a distinct was_edited flag.
+  RE-1:
+    file: jurisdiction_engine.py
+  RE-2:
+    file: jurisdiction_engine.py
+    class_name: Determination
+    list_field_hint: findings
+  RE-3:
+    file: jurisdiction_engine.py
+    class_name: Finding
+    field_name: citation
+  LM-1:
+    not_applicable: true
+    not_applicable_reason: "No LimitationsReport-equivalent class in this codebase."
+  LM-2:
+    not_applicable: true
+    not_applicable_reason: "Same as LM-1."
+  LM-3:
+    not_applicable: true
+    not_applicable_reason: "No overclaiming-scan function in this codebase."

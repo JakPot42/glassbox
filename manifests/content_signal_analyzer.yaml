@@ -1,0 +1,48 @@
+# Real manifest against C:\Users\JakPot\Projects\content_signal_analyzer (P69).
+target_project: content_signal_analyzer
+target_path: C:\Users\JakPot\Projects\content_signal_analyzer
+notes: >
+  Built specifically to test LM-3 against the exact project the spec's
+  design_notes cite for it. report.py:94 calls assert_clean(report_text)
+  with no try/except around it -- a raise-based guard, not a
+  return-a-list-and-check-it guard. LM-1/LM-2 are expected "not evaluated":
+  this project reports "N of 5 indicators elevated," not a
+  confidence/sources/caveats object in the LimitationsReport shape.
+criteria:
+  EX-1:
+    not_applicable: true
+    not_applicable_reason: "This project's Claude call (report.py's _claude_report) generates free-text narrative, not schema-validated structured data -- EX-1 does not apply to a narrative-only call site."
+  EX-2:
+    file: report.py
+    function_name: _claude_report
+  EX-3:
+    not_applicable: true
+    not_applicable_reason: "No repair/retry loop; also narrative-only, see EX-1."
+  CG-1:
+    not_applicable: true
+    not_applicable_reason: "No human-confirmation route in this CLI tool -- reports are generated and displayed directly."
+  CG-2:
+    not_applicable: true
+    not_applicable_reason: "Same as CG-1."
+  CG-3:
+    not_applicable: true
+    not_applicable_reason: "Same as CG-1."
+  RE-1:
+    not_applicable: true
+    not_applicable_reason: "This project's indicator functions are the closest thing to a rules engine; framing_guard.py (the module actually under test here) is a text scanner, not a decision engine, so RE-1 is evaluated against LM-3 instead."
+  RE-2:
+    not_applicable: true
+    not_applicable_reason: "No Finding/Determination-style trail dataclass in this codebase."
+  RE-3:
+    not_applicable: true
+    not_applicable_reason: "Same as RE-2."
+  LM-1:
+    not_applicable: true
+    not_applicable_reason: "Reports state 'N of 5 indicators elevated,' not a confidence field on a LimitationsReport-shaped class."
+  LM-2:
+    not_applicable: true
+    not_applicable_reason: "Same as LM-1."
+  LM-3:
+    file: report.py
+    function_name: build_report
+    call_name_substring: assert_clean

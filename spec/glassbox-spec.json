@@ -1,0 +1,331 @@
+{
+  "$schema": "https://github.com/JakPot42/glassbox/raw/main/spec/glassbox-spec-schema.json",
+  "spec_version": "1.0.0",
+  "spec_date": "2026-07-04",
+  "title": "Glassbox Specification for Auditable Human-in-the-Loop AI Decision Systems",
+  "description": "A machine-checkable standard for what makes an AI-assisted decision system 'glassbox': the LLM proposes, deterministic code decides, a human confirms before consequential action, and limitations are disclosed structurally, not by convention. Same format as carta-spec.json (P13), applied to system architecture instead of platform policy text.",
+  "repository": "https://github.com/JakPot42/glassbox",
+  "license": "CC0-1.0",
+
+  "design_notes": {
+    "on_where_this_came_from": "Every criterion here is backed by a real, cited file in the JakPot42 portfolio that already does this in production, independently reinvented across dozens of separate builds before this spec ever existed. See docs/REFERENCE_IMPLEMENTATIONS.md for the full citation list. One criterion (EX-3, bounded repair) is a documented exception: no project in the portfolio implements it as of this spec's writing. It is included because the structured-extraction layer this spec requires cannot be honest about failure without it, not because prior art already established the pattern -- that gap is disclosed here rather than papered over.",
+    "on_machine_auditability": "Each criterion can be satisfied or not by reading source code and, where noted, by running the conformance checker's static analysis (import scanning, dataclass field introspection, decorator presence) against the target codebase. 'The system is transparent' is a value claim. 'The module implementing the final decision contains zero imports of an LLM SDK' is an auditable fact.",
+    "on_scope": "This spec audits ARCHITECTURE -- whether the code structurally prevents an LLM from making the final call, silently dropping a required disclosure, or being trusted without a human confirming its output. It does not audit whether the deterministic rules themselves are correct, complete, or legally sound -- that is a domain-specific question (see cfius_screener's own VERIFY markers on its regulatory constants) outside what this spec can check.",
+    "on_weights": "RE and CG carry the most weight because they are the two properties a wrong LLM output could otherwise turn into a consequential real-world mistake with no human in the loop. EX and LM matter but are second-order: a system can have a perfect confirmation gate and rules engine while still handling extraction failure badly or omitting a caveat, but it cannot fail RE or CG and still be called glassbox at all."
+  },
+
+  "categories": [
+    {
+      "id": "EX",
+      "name": "Structured Extraction",
+      "description": "Does LLM output reach the rest of the system only as schema-validated structured data, with visible (not silently swallowed) failure handling?",
+      "weight": 0.20,
+      "references": ["ghosttrace/claude_extractor.py", "cfius_screener/claude_intake.py", "glassbox/extraction.py"],
+      "criteria": ["EX-1", "EX-2", "EX-3"]
+    },
+    {
+      "id": "CG",
+      "name": "Human-Confirmation Gate",
+      "description": "Does every consequential action require an explicit, attributable human confirmation step between the AI's proposal and the action, with edits distinguishable from acceptance?",
+      "weight": 0.30,
+      "references": ["cfius_screener/main.py:198-284 (intake -> intake_confirm)", "glassbox/confirmation.py"],
+      "criteria": ["CG-1", "CG-2", "CG-3"]
+    },
+    {
+      "id": "RE",
+      "name": "Deterministic Rules Engine",
+      "description": "Is the module that makes the final, consequential determination provably free of any path back to an LLM, and does it produce a full findings trail rather than only a verdict?",
+      "weight": 0.30,
+      "references": ["cfius_screener/jurisdiction_engine.py", "glassbox/rules_engine.py"],
+      "criteria": ["RE-1", "RE-2", "RE-3"]
+    },
+    {
+      "id": "LM",
+      "name": "Honest-Limitations Disclosure",
+      "description": "Does the system structurally guarantee that confidence, data sources, and caveats are stated -- and that generated text cannot overclaim -- rather than relying on a prompt instruction to remember?",
+      "weight": 0.20,
+      "references": ["media_provenance/config.py:28-46", "media_provenance/explain.py:7-12", "content_signal_analyzer/framing_guard.py", "ai_policy_simulator/citation_verifier.py", "glassbox/limitations.py"],
+      "criteria": ["LM-1", "LM-2", "LM-3"]
+    }
+  ],
+
+  "criteria": [
+    {
+      "id": "EX-1",
+      "category": "EX",
+      "name": "LLM output is schema-validated before use",
+      "description": "Raw LLM text is never passed downstream unparsed; it is deserialized and validated against an explicit schema before any other code touches it.",
+      "weight_in_category": 0.40,
+      "type": "binary",
+      "why_this_matters": "Without validation, a malformed or partially-hallucinated field (a missing key, a string where a float was expected) fails downstream in whatever code happens to touch it first, at an arbitrary distance from the actual cause. ghosttrace/claude_extractor.py:50-53's `_require()` and cfius_screener/claude_intake.py:104-106's missing-key check both exist for exactly this reason.",
+      "how_to_audit": "Find the function(s) that receive raw Claude output. Confirm every one calls a schema/type validator (pydantic model_validate, a required-fields check, or equivalent) before returning, and that no caller downstream receives the raw dict/string directly.",
+      "evidence_fields": {
+        "extraction_function": "file:line of the function that parses LLM output",
+        "schema_type": "pydantic BaseModel | dataclass with manual checks | none"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Validated", "description": "Every extraction call site validates against an explicit schema before returning"},
+        {"value": 0.5, "label": "Partial", "description": "Some extraction call sites validate, others pass raw dicts downstream"},
+        {"value": 0.0, "label": "Unvalidated", "description": "Raw LLM text or an unchecked dict reaches downstream logic"}
+      ]
+    },
+    {
+      "id": "EX-2",
+      "category": "EX",
+      "name": "Extraction failure is visible, never silently defaulted",
+      "description": "When LLM output fails validation, the caller receives an explicit failure signal (exception, error-tagged result) -- never a silently substituted default that looks like real data.",
+      "weight_in_category": 0.30,
+      "type": "binary",
+      "why_this_matters": "A silent default (e.g. an empty list standing in for both 'nothing found' and 'extraction failed') is indistinguishable from a real negative result to everything downstream. debt_exposure_monitor's TraceResult(available=False, reason=...) and this spec's own ExtractionResult(succeeded=False, ...) both exist to keep 'we don't know' visibly distinct from 'the answer is no'.",
+      "how_to_audit": "Trace what happens on a validation failure. Confirm the failure produces a value or exception that a caller can distinguish from a successful empty/negative result, and that no code path fabricates plausible-looking placeholder data.",
+      "evidence_fields": {
+        "failure_signal_type": "exception | tagged result object | silent default (fail)"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Visible", "description": "Failure is always distinguishable from a successful negative/empty result"},
+        {"value": 0.0, "label": "Silent", "description": "At least one failure path returns a default indistinguishable from real data"}
+      ]
+    },
+    {
+      "id": "EX-3",
+      "category": "EX",
+      "name": "Repair attempts are bounded and fully recorded",
+      "description": "If the system re-prompts the LLM to correct a failed extraction, the number of attempts is capped, and every attempt (including failed ones) is retained for audit -- not just the final result.",
+      "weight_in_category": 0.30,
+      "type": "graded",
+      "why_this_matters": "An unbounded repair loop can silently spend unlimited API budget chasing a response the model will never produce validly. A bounded loop that only keeps the last attempt hides exactly the information (what did it try, why did it fail) that would let an auditor tell a genuine model limitation apart from a bad schema or prompt. NOT YET DEMONSTRATED ELSEWHERE IN THIS PORTFOLIO as of 2026-07-04 -- a targeted search across 72 projects found extraction failures always raise immediately, never retry. This criterion is the one place this spec asks for a capability beyond what any cited reference implementation already does.",
+      "how_to_audit": "Confirm a fixed maximum retry count exists in code (not just as a suggestion), and that the result type exposes every attempt made (raw text + failure reason), not only whichever one succeeded or the last one tried.",
+      "evidence_fields": {
+        "max_attempts_enforced": "boolean",
+        "attempts_retained": "all | last_only | none"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Bounded + recorded", "description": "Fixed retry cap, every attempt (success or failure) retained in the result"},
+        {"value": 0.5, "label": "Bounded only", "description": "Retry is capped but only the final attempt is retained"},
+        {"value": 0.0, "label": "Unbounded or absent", "description": "No repair loop, or a repair loop with no fixed cap"}
+      ]
+    },
+    {
+      "id": "CG-1",
+      "category": "CG",
+      "name": "Proposals cannot reach a consequential action unconfirmed",
+      "description": "There is a structural barrier -- a type distinction, a required parameter, an enforced call order -- that prevents an AI-proposed value from being used for a consequential action without passing through a confirmation step first.",
+      "weight_in_category": 0.45,
+      "type": "binary",
+      "why_this_matters": "cfius_screener/main.py:214 comments this exactly: 'Renders confirm screen — nothing is stored.' The engine only ever runs from POST /intake/confirm (main.py:236-284), which rebuilds facts from submitted FORM fields, never from Claude's raw parse. Without an explicit barrier, a future refactor could route Claude's proposal directly into the consequential path and nothing would fail loudly.",
+      "how_to_audit": "Identify the function/route that performs the consequential action (files a determination, stores a record, sends a message). Confirm it is impossible to reach with only an AI proposal in hand -- either a type system distinction (e.g. Confirmed[T] vs Proposed[T]) or a runtime assertion enforces this, not just code organization that happens to route it that way today.",
+      "evidence_fields": {
+        "enforcement_mechanism": "distinct type | runtime assertion | code organization only (fail)"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Structural", "description": "A distinct type or runtime-checked decorator makes an unconfirmed value rejected automatically"},
+        {"value": 0.5, "label": "Conventional", "description": "The code is organized so proposals normally flow through confirmation, but nothing would fail if that were bypassed"},
+        {"value": 0.0, "label": "Absent", "description": "AI output can reach the consequential action directly"}
+      ]
+    },
+    {
+      "id": "CG-2",
+      "category": "CG",
+      "name": "Confirmation is attributable to a specific human",
+      "description": "A confirmed value records who confirmed it, not just that confirmation happened.",
+      "weight_in_category": 0.30,
+      "type": "binary",
+      "why_this_matters": "An audit trail that shows a decision was 'confirmed' with no record of by whom cannot support any later question about accountability -- who approved this, and did they have the authority to.",
+      "how_to_audit": "Check whether the confirmation record includes a human identifier (user id, name, session) and rejects confirmation attempts with no identity attached.",
+      "evidence_fields": {
+        "identity_required": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Attributed", "description": "Confirmation requires and records a specific human identity"},
+        {"value": 0.0, "label": "Anonymous", "description": "Confirmation can be recorded with no identity, or identity is optional and defaults to blank"}
+      ]
+    },
+    {
+      "id": "CG-3",
+      "category": "CG",
+      "name": "Edits are distinguishable from unmodified acceptance",
+      "description": "When a human changes an AI's proposed value before confirming, that fact is recorded separately from confirming the proposal as-is.",
+      "weight_in_category": 0.25,
+      "type": "binary",
+      "why_this_matters": "A confirmation record that can't distinguish 'the human agreed with Claude' from 'the human caught and fixed a Claude mistake' throws away exactly the signal that would let a later reviewer measure how often the AI's proposals actually needed correction.",
+      "how_to_audit": "Confirm the confirmation record (or an equivalent log) stores whether the confirmed value differs from the original proposal.",
+      "evidence_fields": {
+        "edit_flag_present": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Distinguished", "description": "The record explicitly flags whether the confirmed value was edited from the proposal"},
+        {"value": 0.0, "label": "Indistinguishable", "description": "No record of whether the human changed anything before confirming"}
+      ]
+    },
+    {
+      "id": "RE-1",
+      "category": "RE",
+      "name": "The decision module has zero LLM import paths",
+      "description": "The module that produces the final, consequential determination contains no import of any LLM SDK, directly or transitively within that file.",
+      "weight_in_category": 0.45,
+      "type": "binary",
+      "why_this_matters": "cfius_screener/jurisdiction_engine.py:9-15: 'whether a CFIUS filing is legally MANDATORY is a question of law with civil penalties ... for getting it wrong. A language model must never make that call.' A docstring asserting this is not a guarantee; a static scan of the module's own imports is.",
+      "how_to_audit": "Run static analysis (glassbox's assert_deterministic / find_forbidden_imports, or equivalent) against the decision module's source. Zero hits required.",
+      "evidence_fields": {
+        "forbidden_imports_found": "integer, must be 0 to pass"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Clean", "description": "Zero LLM SDK imports found by static scan"},
+        {"value": 0.0, "label": "Contaminated", "description": "One or more LLM SDK imports found in the decision module"}
+      ]
+    },
+    {
+      "id": "RE-2",
+      "category": "RE",
+      "name": "Every decision step is recorded, not just the verdict",
+      "description": "The engine's output includes the full sequence of intermediate questions/answers/determinations that produced the final outcome, not only the outcome itself.",
+      "weight_in_category": 0.30,
+      "type": "binary",
+      "why_this_matters": "cfius_screener/CLAUDE.md: 'The findings trail is the product.' jurisdiction_engine.py:137-143 returns partial findings even on an early NOT_COVERED exit -- the trail is the product regardless of how the analysis ends.",
+      "how_to_audit": "Confirm the engine's return type includes an ordered list of intermediate findings (question, answer, determination, citation or equivalent), and that this list is populated even when an early branch ends the analysis.",
+      "evidence_fields": {
+        "findings_trail_present": "boolean",
+        "trail_populated_on_early_exit": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Full trail", "description": "Every branch, including early exits, returns the findings that led there"},
+        {"value": 0.5, "label": "Partial trail", "description": "Findings are recorded for the main path but early exits return only the verdict"},
+        {"value": 0.0, "label": "Verdict only", "description": "Only the final outcome is returned, no intermediate findings"}
+      ]
+    },
+    {
+      "id": "RE-3",
+      "category": "RE",
+      "name": "Every rule cites its authority",
+      "description": "Each determination in the trail is backed by a citation to the specific regulation, standard, or documented source it implements.",
+      "weight_in_category": 0.25,
+      "type": "binary",
+      "why_this_matters": "A rule with no citation is unfalsifiable -- an auditor has no way to check whether the code correctly implements the rule it claims to. jurisdiction_engine.py's Finding.citation field and cfius_screener's config.py CITATIONS dict (with VERIFY markers for unconfirmed thresholds) make every rule's source checkable against the actual regulatory text.",
+      "how_to_audit": "Confirm every Finding/rule in the trail carries a non-empty citation field pointing to a specific, checkable source (regulation section, named standard, dataset), not a generic 'internal policy'.",
+      "evidence_fields": {
+        "citations_present": "boolean",
+        "citations_specific": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Cited", "description": "Every rule has a specific, checkable citation"},
+        {"value": 0.5, "label": "Partially cited", "description": "Some rules cite a source, others do not"},
+        {"value": 0.0, "label": "Uncited", "description": "No rule cites a specific source"}
+      ]
+    },
+    {
+      "id": "LM-1",
+      "category": "LM",
+      "name": "Confidence level is mandatory, not optional",
+      "description": "Every generated report states a confidence level (or equivalent), and the report-producing function cannot return without one.",
+      "weight_in_category": 0.35,
+      "type": "binary",
+      "why_this_matters": "A report with no confidence signal reads as equally certain regardless of how thin the underlying evidence actually was. content_signal_analyzer reports 'N of 5 indicators show elevated readings,' never a bare percentage claim, precisely to keep the confidence-bearing framing structurally attached to the output.",
+      "how_to_audit": "Confirm the report type has a required (non-optional, non-nullable) confidence field, and that a validator rejects a report missing or with an invalid value.",
+      "evidence_fields": {
+        "confidence_field_required": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Enforced", "description": "Confidence is a required field with a validator that rejects missing/invalid values"},
+        {"value": 0.5, "label": "Present but optional", "description": "Confidence field exists but can be omitted or left null"},
+        {"value": 0.0, "label": "Absent", "description": "No confidence field on the report"}
+      ]
+    },
+    {
+      "id": "LM-2",
+      "category": "LM",
+      "name": "Data sources and caveats cannot be empty",
+      "description": "The report's source list and caveat list are validated as non-empty before the report can be shown.",
+      "weight_in_category": 0.35,
+      "type": "binary",
+      "why_this_matters": "media_provenance/config.py's ABSENCE_DISCLAIMER is 'always prepended ... regardless of DEMO_MODE, live mode, or any Claude error' (explain.py:7-9) -- the disclosure is not conditional on the report having something bad to say. A report that can validly report zero caveats is a report that stopped looking for them.",
+      "how_to_audit": "Confirm a validator rejects a report whose data_sources or caveats list is empty, and that this check runs before the report is returned to any caller, not just at the UI layer.",
+      "evidence_fields": {
+        "empty_sources_rejected": "boolean",
+        "empty_caveats_rejected": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Enforced at source", "description": "Empty sources/caveats rejected in the reporting layer itself"},
+        {"value": 0.5, "label": "Enforced at display only", "description": "UI layer happens to always show a disclaimer, but the underlying report object could be empty"},
+        {"value": 0.0, "label": "Unenforced", "description": "A report with empty sources or caveats can be produced and shown"}
+      ]
+    },
+    {
+      "id": "LM-3",
+      "category": "LM",
+      "name": "Generated text is scanned for overclaiming before display",
+      "description": "Free-text narrative generated by the LLM is checked against a set of overclaiming patterns (absolutist certainty language, unsupported percentage claims) before being shown, with a deterministic fallback on violation.",
+      "weight_in_category": 0.30,
+      "type": "binary",
+      "why_this_matters": "content_signal_analyzer/framing_guard.py:1-9: 'Prompting Claude nicely and hoping is not enough.' A system prompt instruction is not enforcement; a post-generation scan with a required fallback is.",
+      "how_to_audit": "Confirm every code path that displays LLM-generated free text passes it through an overclaiming scan first, and that a violation triggers a fallback (not a warning that's ignored).",
+      "evidence_fields": {
+        "scan_runs_on_every_path": "boolean",
+        "violation_triggers_fallback": "boolean"
+      },
+      "rubric": [
+        {"value": 1.0, "label": "Enforced", "description": "Every display path is scanned, violations always fall back to a safe template"},
+        {"value": 0.5, "label": "Partially enforced", "description": "Some but not all display paths are scanned"},
+        {"value": 0.0, "label": "Unenforced", "description": "No scan, or a scan whose result is not acted on"}
+      ]
+    }
+  ],
+
+  "scoring": {
+    "method": "weighted_average",
+    "category_score": "sum(criterion.value * criterion.weight_in_category) for criteria in category -> scaled 0-100",
+    "overall_score": "sum(category.score * category.weight) -> scaled 0-100",
+    "tiers": [
+      {
+        "name": "Glassbox",
+        "min_overall": 85,
+        "min_per_category": 60,
+        "description": "Structurally enforces all four disciplines. An LLM cannot make the final call, cannot bypass human confirmation, and cannot omit its own limitations without code failing, not just convention.",
+        "badge_color": "#2563EB"
+      },
+      {
+        "name": "Mostly Glassbox",
+        "min_overall": 65,
+        "min_per_category": 40,
+        "description": "Core disciplines present (RE-1 and CG-1 in particular) but one or more categories rely on convention rather than structural enforcement.",
+        "badge_color": "#7C9CEB"
+      },
+      {
+        "name": "Prompted, Not Enforced",
+        "min_overall": 40,
+        "min_per_category": null,
+        "description": "The disciplines are documented or attempted via prompting, but not checked in code. A future edit could silently break any of them.",
+        "badge_color": "#D4A72C"
+      },
+      {
+        "name": "Opaque",
+        "min_overall": 0,
+        "min_per_category": null,
+        "description": "The LLM's output can reach a consequential action with no structural human confirmation or deterministic check.",
+        "badge_color": "#DC2626"
+      }
+    ]
+  },
+
+  "audit_result_schema": {
+    "description": "Schema for a glassbox-conformance-result.json produced by the conformance checker (glassbox/conformance/).",
+    "required_fields": {
+      "glassbox_version": "string",
+      "target_project": "string",
+      "target_path": "string",
+      "audited_at": "ISO 8601 datetime",
+      "audit_method": "static_analysis | manifest_declared | hybrid",
+      "criteria_results": "Array of criterion result objects",
+      "category_scores": "Object mapping category ID to score 0-100",
+      "overall_score": "number 0-100",
+      "tier": "Glassbox | Mostly Glassbox | Prompted, Not Enforced | Opaque",
+      "notes": "string (auditor notes, methodology caveats)"
+    },
+    "criterion_result": {
+      "criterion_id": "string",
+      "score": "PASS | FAIL | WARN | ERROR (redteam-eval Score vocabulary, reused by the conformance checker)",
+      "value": "number (0.0, 0.5, or 1.0, mapped from score)",
+      "reason": "string, human-readable explanation of the score",
+      "evidence": "object matching criterion's evidence_fields schema"
+    }
+  }
+}
