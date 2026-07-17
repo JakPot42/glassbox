@@ -30,7 +30,7 @@ immediately. That gap is disclosed, not papered over.
 
 ## Specification + conformance checker
 
-`spec/glassbox-spec.json` (same format as carta-spec.json, P13) defines 12
+`spec/glassbox-spec.json` (same format as carta-spec.json) defines 12
 machine-checkable criteria across four weighted categories. `glassbox
 check <manifest.yaml>` runs static analysis (AST-based import scanning,
 dataclass field introspection, call-graph inspection -- never imports or
